@@ -57,22 +57,41 @@ def carregar_dados_acessos_bq():
 def obter_dataframes_acessos(df: pd.DataFrame):
 
     ##### Dados para o gráfico de pizza (Proporção App/Web)
-    dados_pizza = (
+    df_pizza = (
         df.groupby('web_ou_app', as_index=False)['quantidade'].sum()
     )
 
     ##### Dados para o gráfico de barras empilhadas (Acessos por mês)
+    df_mes = (
+        df.groupby(['ano', 'mes', 'web_ou_app'])['quantidade']
+        .sum()
+        .unstack(fill_value=0)
+        .reset_index()
+    )
+    df_mes.columns.name = None
+    df_mes = df_mes.rename(
+        columns=lambda x: str(x).capitalize() if str(x).lower() in ['web', 'app'] else x
+    )
 
-    dados_mes = pd.DataFrame({
-        'Mês': ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out'],
-        'App': [1610466, 1537614, 1561591, 1555307, 1321622, 1202491, 1296594, 1182020, 1043188, 50000],
-        'Web': [200000, 180000, 190000, 185000, 150000, 140000, 160000, 130000, 110000, 5000]
-    })
+    # Defesa caso algum filtro zere App ou Web
+    for col in ['App', 'Web']:
+        if col not in df_mes.columns:
+            df_mes[col] = 0
+
+    df_mes = df_mes.sort_values(['ano', 'mes'])
+
+    meses_pt = {
+        1: 'Jan', 2: 'Fev', 3: 'Mar', 4: 'Abr', 5: 'Mai', 6: 'Jun',
+        7: 'Jul', 8: 'Ago', 9: 'Set', 10: 'Out', 11: 'Nov', 12: 'Dez'
+    }
+    df_mes['mes_nome'] = df_mes['mes'].map(meses_pt)
+    df_mes['App_str'] = df_mes['App'].apply(lambda x: f"{int(x):,}".replace(",", "."))
+    df_mes['Web_str'] = df_mes['Web'].apply(lambda x: f"{int(x):,}".replace(",", "."))
 
     ##### Dados para a tabela de Serviços mais acessados
     
     df_tabela = (
-        df.groupby(['nome', 'orgao_sigla', 'web_ou_app'])['quantidade']
+        df.groupby(['nome', 'orgao_sigla', 'orgao_nome', 'web_ou_app'])['quantidade']
         .sum()
         .unstack(fill_value=0)
         .reset_index()
@@ -88,7 +107,7 @@ def obter_dataframes_acessos(df: pd.DataFrame):
 
     # 2. Totalizador e Ordenação
     df_tabela['total_acessos'] = df_tabela['WEB'] + df_tabela['APP']
-    df_tabela = df_tabela[['nome', 'orgao_sigla', 'total_acessos', 'WEB', 'APP']].sort_values(by='total_acessos', ascending=False)
+    df_tabela = df_tabela[['nome', 'orgao_sigla', 'orgao_nome', 'total_acessos', 'WEB', 'APP']].sort_values(by='total_acessos', ascending=False)
 
 
     ##### Dados para o gráfico de Forma de acesso
@@ -99,11 +118,22 @@ def obter_dataframes_acessos(df: pd.DataFrame):
         'Acessos_Web': [1000000, 500000, 400000, 50000, 10]
     })
 
-    return dados_pizza, dados_mes, df_tabela, dados_forma
+    return df_pizza, df_mes, df_tabela, dados_forma
 
 
 @st.cache_data
-def carregar_dados_avaliacao_carta():
+def carregar_dados_avaliacao_carta_bq():
+    sql_query = """
+        SELECT *
+        FROM `cadastro-unico-pessoa.tru_ouvidoria.tb_pspr_like_dislike`
+    """
+    with st.spinner("Carregando dados do BigQuery..."):
+        df_avaliacao_carta = run_query(sql_query)
+
+    return df_avaliacao_carta
+
+@st.cache_data
+def obter_dataframes_avaliacao_carta():
     """Simula a carga de dados para a tela de Avaliação da Carta."""
     
     # Gráfico de Pizza (Likes vs Dislikes)

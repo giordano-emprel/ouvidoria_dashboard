@@ -2,10 +2,10 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-from dados import carregar_dados_avaliacao_carta
+from dados import carregar_dados_avaliacao_carta_bq, obter_dataframes_avaliacao_carta
 
 # Carrega os dados (com cache)
-df_pizza, df_mes, df_tabela, df_tags_neg, df_tags_pos = carregar_dados_avaliacao_carta()
+df_pizza, df_mes, df_tabela, df_tags_neg, df_tags_pos = obter_dataframes_avaliacao_carta()
 
 st.header("Avaliação da Carta de Serviços", divider="gray")
 
