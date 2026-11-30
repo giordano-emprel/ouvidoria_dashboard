@@ -43,7 +43,7 @@ def run_query(query: str, params: dict = None) -> pd.DataFrame:
 # ---------------------------------------------------------
 
 @st.cache_data
-def carregar_dados_acessos_bq():
+def carregar_dados_acessos_big_query():
     sql_query = """
         SELECT *
         FROM `cadastro-unico-pessoa.dashboard_ouvidoria.tb_acessos_agrupados`
@@ -111,21 +111,55 @@ def obter_dataframes_acessos(df: pd.DataFrame):
 
 
     ##### Dados para o gráfico de Forma de acesso
-    
-    dados_forma = pd.DataFrame({
-        'Forma': ['Serviço', 'Destaque', 'Categoria', 'Trilha', '(Blank)'],
-        'Acessos_App': [8825639, 2672910, 2525694, 378027, 254],
-        'Acessos_Web': [1000000, 500000, 400000, 50000, 10]
+
+    canal_normalizado = df['web_ou_app'].fillna('').astype(str).str.strip().str.lower()
+    df_forma_base = df[canal_normalizado.isin(['app', 'web'])].copy()
+    df_forma_base['web_ou_app'] = canal_normalizado[canal_normalizado.isin(['app', 'web'])]
+
+    # Preserva registros nulos/vazios como '(Blank)' para não serem descartados no groupby
+    df_forma_base['forma_acesso'] = (
+        df_forma_base['forma_acesso']
+        .fillna('')
+        .astype(str)
+        .str.strip()
+        .replace('', 'Não Informado')
+    )
+
+    df_forma = (
+        df_forma_base.groupby(['forma_acesso', 'web_ou_app'])['quantidade']
+        .sum()
+        .unstack(fill_value=0)
+        .reset_index()
+    )
+    df_forma.columns.name = None
+    df_forma = df_forma.rename(columns={
+        'forma_acesso': 'Forma',
+        'app': 'Acessos_App',
+        'web': 'Acessos_Web'
     })
 
-    return df_pizza, df_mes, df_tabela, dados_forma
+    # Defesa caso algum filtro zere App ou Web
+    for col in ['Acessos_App', 'Acessos_Web']:
+        if col not in df_forma.columns:
+            df_forma[col] = 0
+        df_forma[col] = df_forma[col].astype(int)
+
+    # Ordena do maior para o menor total de acessos (mantendo o maior no topo do gráfico)
+    df_forma['total'] = df_forma['Acessos_App'] + df_forma['Acessos_Web']
+    df_forma = (
+        df_forma.sort_values(by='total', ascending=False)
+        [['Forma', 'Acessos_App', 'Acessos_Web']]
+        .reset_index(drop=True)
+    )
+
+    return df_pizza, df_mes, df_tabela, df_forma
 
 
 @st.cache_data
-def carregar_dados_avaliacao_carta_bq():
+def carregar_dados_avaliacao_carta_big_query():
     sql_query = """
         SELECT *
-        FROM `cadastro-unico-pessoa.tru_ouvidoria.tb_pspr_like_dislike`
+        FROM `cadastro-unico-pessoa.dashboard_ouvidoria.tb_pspr_like_dislike`
     """
     with st.spinner("Carregando dados do BigQuery..."):
         df_avaliacao_carta = run_query(sql_query)
@@ -133,64 +167,137 @@ def carregar_dados_avaliacao_carta_bq():
     return df_avaliacao_carta
 
 @st.cache_data
-def obter_dataframes_avaliacao_carta():
-    """Simula a carga de dados para a tela de Avaliação da Carta."""
-    
-    # Gráfico de Pizza (Likes vs Dislikes)
-    dados_pizza = pd.DataFrame({
-        'Avaliação': ['Like', 'Dislike'],
-        'Quantidade': [1013, 73506],
-        'Cor': ['#1F77B4', '#D62728'] # Azul e Vermelho
-    })
+def obter_dataframes_avaliacao_carta(df: pd.DataFrame):
+    """Processa o DataFrame da tb_pspr_like_dislike e retorna os DataFrames de cada visual."""
 
-    # Gráfico de linha/barras (Avaliações por mês)
-    dados_mes = pd.DataFrame({
-        'Mês': ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out'],
-        'Like': [85, 58, 97, 70, 338, 58, 69, 159, 67, 12],
-        'Dislike': [131, 107, 127, 98, 76, 50, 125, 84, 72689, 19]
-    })
-    
-    # Tabela Principal (Hierarquia de Órgãos)
-    dados_tabela = pd.DataFrame({
-        'ÓRGÃO': [
-            'Conviva Mercados e Feiras - Autarquia Municipal',
-            'Procuradoria-Geral do Município',
-            'Controladoria-Geral do Município',
-            'Gabinete de Gerenciamento do ProMorar',
-            'Secretaria da Mulher',
-            'Secretaria de Desenvolvimento Econômico',
-            'Secretaria de Direitos Humanos e Juventude',
-            'Urbana - PE'
-        ],
-        'Dislike': [2, 1, 0, 0, 0, 0, 0, 0],
-        'Like': [9, 1, 1, 2, 1, 2, 1, 1],
-        '% Dislike': ['18%', '50%', '0%', '0%', '0%', '0%', '0%', '0%'],
-        'Total': [11, 2, 1, 2, 1, 2, 1, 1]
-    })
+    colunas_tabela = [
+        'servico_nome', 'orgao_sigla', 'orgao_nome',
+        'tema_categoria', 'grupo', 'publico_alvo',
+        'Dislike', 'Like', 'Total'
+    ]
 
-    # Tags Negativas
-    dados_tags_neg = pd.DataFrame({
-        'Tag': [
-            '1 - Informação incompleta', 
-            '2 - Clareza das informações', 
-            '2 - Falta de objetividade', 
-            '4 - Informação incorreta', 
-            '5 - Linguagem utilizada'
-        ],
-        'Quantidade': [14680, 14667, 14667, 14631, 14561]
-    })
+    if df.empty:
+        return (
+            pd.DataFrame(columns=['Avaliação', 'Quantidade']),
+            pd.DataFrame(columns=['ano', 'mes', 'mes_nome', 'Dislike', 'Like', 'Dislike_str', 'Like_str']),
+            pd.DataFrame(columns=colunas_tabela),
+            pd.DataFrame(columns=['Tag_label', 'Quantidade']),
+            pd.DataFrame(columns=['Tag_label', 'Quantidade']),
+            pd.DataFrame(columns=['servico_nome', 'avaliacao_norm', 'comentario'])
+        )
 
-    # Tags Positivas
-    dados_tags_pos = pd.DataFrame({
-        'Tag': [
-            '1 - Clareza das informações',
-            '2 - Passo a passo',
-            '3 - Objetividade',
-            '4 - Agrupamento das informações',
-            '5 - Linguagem utilizada'
-        ],
-        'Quantidade': [195, 94, 86, 79, 26]
-    })
+    df_base = df.copy()
 
-    return dados_pizza, dados_mes, dados_tabela, dados_tags_neg, dados_tags_pos
+    # Normaliza a coluna de avaliação ('Like' / 'Dislike')
+    avaliacao_norm = df_base['avaliacao_like_dislike'].fillna('').astype(str).str.strip().str.lower()
+    df_base['avaliacao_norm'] = avaliacao_norm.map({'p': 'Like', 'n': 'Dislike'})
+    df_validos = df_base[df_base['avaliacao_norm'].isin(['Like', 'Dislike'])].copy()
 
+    # Padroniza colunas categóricas para não descartar registros nulos nos agrupamentos
+    colunas_texto = ['servico_nome', 'orgao_sigla', 'orgao_nome', 'tema_categoria', 'grupo', 'publico_alvo']
+    for col in colunas_texto:
+        df_validos[col] = (
+            df_validos[col]
+            .fillna('')
+            .astype(str)
+            .str.strip()
+            .replace('', 'Não Informado')
+        )
+
+    # ---------------------------------------------------------
+    # 1. Dados para o gráfico de pizza (Proporção Like x Dislike)
+    # ---------------------------------------------------------
+    df_pizza = (
+        df_validos.groupby('avaliacao_norm', as_index=False)
+        .size()
+        .rename(columns={'avaliacao_norm': 'Avaliação', 'size': 'Quantidade'})
+    )
+
+    # ---------------------------------------------------------
+    # 2. Dados para o gráfico de barras agrupadas (Avaliações por mês)
+    # ---------------------------------------------------------
+    df_mes = (
+        df_validos.groupby(['ano', 'mes', 'avaliacao_norm'])
+        .size()
+        .unstack(fill_value=0)
+        .reset_index()
+    )
+    df_mes.columns.name = None
+
+    for col in ['Dislike', 'Like']:
+        if col not in df_mes.columns:
+            df_mes[col] = 0
+
+    df_mes = df_mes.sort_values(['ano', 'mes'])
+
+    meses_pt = {
+        1: 'Jan', 2: 'Fev', 3: 'Mar', 4: 'Abr', 5: 'Mai', 6: 'Jun',
+        7: 'Jul', 8: 'Ago', 9: 'Set', 10: 'Out', 11: 'Nov', 12: 'Dez'
+    }
+    df_mes['mes_nome'] = df_mes['mes'].map(meses_pt)
+    df_mes['Dislike_str'] = df_mes['Dislike'].apply(lambda x: f"{int(x):,}".replace(",", "."))
+    df_mes['Like_str'] = df_mes['Like'].apply(lambda x: f"{int(x):,}".replace(",", "."))
+
+    # ---------------------------------------------------------
+    # 3. Dados granulares para a tabela interativa (5 visões)
+    # ---------------------------------------------------------
+    df_tabela = (
+        df_validos.groupby(
+            ['servico_nome', 'orgao_sigla', 'orgao_nome', 'tema_categoria', 'grupo', 'publico_alvo', 'avaliacao_norm']
+        )
+        .size()
+        .unstack(fill_value=0)
+        .reset_index()
+    )
+    df_tabela.columns.name = None
+
+    for col in ['Dislike', 'Like']:
+        if col not in df_tabela.columns:
+            df_tabela[col] = 0
+
+    df_tabela['Total'] = df_tabela['Dislike'] + df_tabela['Like']
+    df_tabela = df_tabela[colunas_tabela].sort_values(by=['Dislike', 'Total'], ascending=False)
+
+    # ---------------------------------------------------------
+    # 4. Dados para Tags Negativas e Tags Positivas
+    # ---------------------------------------------------------
+    def processar_tags(df_sub: pd.DataFrame, top_n: int = 5) -> pd.DataFrame:
+        series_tags = (
+            df_sub['tags_like_dislike']
+            .dropna()
+            .astype(str)
+            .str.split(r'[,;]')
+            .explode()
+            .str.strip()
+        )
+        series_tags = series_tags[(series_tags != '') & (series_tags.str.lower() != 'none')]
+
+        if series_tags.empty:
+            return pd.DataFrame(columns=['Tag_label', 'Quantidade'])
+
+        df_tags = (
+            series_tags.value_counts()
+            .reset_index()
+        )
+        df_tags.columns = ['Tag', 'Quantidade']
+        df_tags = df_tags.sort_values(by=['Quantidade', 'Tag'], ascending=[False, True]).head(top_n).reset_index(drop=True)
+
+        # Ranking competitivo (ex.: 1 - ..., 2 - ..., 2 - ..., 4 - ...) fiel ao Power BI
+        df_tags['Rank'] = df_tags['Quantidade'].rank(method='min', ascending=False).astype(int)
+        df_tags['Tag_label'] = df_tags['Rank'].astype(str) + ' - ' + df_tags['Tag']
+        return df_tags[['Tag_label', 'Quantidade']]
+
+    df_tags_neg = processar_tags(df_validos[df_validos['avaliacao_norm'] == 'Dislike'])
+    df_tags_pos = processar_tags(df_validos[df_validos['avaliacao_norm'] == 'Like'])
+
+    # ---------------------------------------------------------
+    # 5. Dados para Comentários por serviço
+    # ---------------------------------------------------------
+    df_comentarios = df_validos[['servico_nome', 'avaliacao_norm', 'comentario']].copy()
+    df_comentarios['comentario'] = df_comentarios['comentario'].fillna('').astype(str).str.strip()
+    df_comentarios = df_comentarios[
+        (df_comentarios['comentario'] != '') &
+        (df_comentarios['comentario'].str.lower() != 'none')
+    ].reset_index(drop=True)
+
+    return df_pizza, df_mes, df_tabela, df_tags_neg, df_tags_pos, df_comentarios

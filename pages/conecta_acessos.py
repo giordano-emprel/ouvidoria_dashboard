@@ -2,32 +2,16 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-from dados import obter_dataframes_acessos, carregar_dados_acessos_bq
+from dados import obter_dataframes_acessos, carregar_dados_acessos_big_query
 
 # Carrega os dados (com cache)
-df_acessos = carregar_dados_acessos_bq()
+df_acessos = carregar_dados_acessos_big_query()
 
 # Inicializa a variável na sessão
 if "filtro_tipo" not in st.session_state:
     st.session_state.filtro_tipo = []
 
 st.header("Acessos às páginas do Conecta Recife", divider="gray")
-
-st.markdown("""
-    <style>
-
-    /* Remove as bordas e contornos do botão do popover */
-    button[data-testid="stPopoverButton"] {
-        border: none !important;       /* Remove a bordas padrões */
-    }
-
-    /* Changes all popover trigger buttons to white */
-    button[data-testid="stPopoverButton"] {
-        background-color: #f0f2f6 !important;
-        color: #4b4d58 !important;
-    }
-    </style>
-""", unsafe_allow_html=True)
 
 # ---------------------------------------------------------
 # 1. FORMULÁRIO DE FILTROS
@@ -103,16 +87,20 @@ df_pizza, df_mes, df_tabela, df_forma = obter_dataframes_acessos(df_acessos)
 col_graf1, col_graf2 = st.columns([1, 2.5])
 
 with col_graf1:
-    with st.container(border=True):
+    with st.container(border=True, height=320):
         c_tit, c_help = st.columns([0.88, 0.10])
         with c_tit:
             st.markdown(
-                "<h6 style='text-align: center; color: #555; margin-left: 14%;'>Proporção App x Web x Zap</h6>",
+                "<h6 style='text-align: center; font-size: 0.90em ; margin-left: 15%; color: #555; '>Proporção App x Web</h6>",
                 unsafe_allow_html=True
             )
         with c_help:
-            st.markdown("\u00A0", help="Exibe a distribuição percentual dos acessos totais por canal (App, Web e Zap), incluindo registros sem órgão identificado.")
-        # Gráfico de Pizza (Proporção App/Web)
+            st.markdown(
+                "\u00A0",
+                help="Exibe a distribuição percentual dos acessos totais por canal (App, Web e Zap), incluindo registros sem órgão identificado."
+            )
+
+        # Gráfico de Pizza (Proporção App/Web/Zap)
         fig_pizza = px.pie(
             df_pizza, 
             values='quantidade', 
@@ -121,9 +109,20 @@ with col_graf1:
             color='web_ou_app',
             color_discrete_map={'app': '#E36B15', 'web': '#0A4B95', 'zap': "#767676"}
         )
-        fig_pizza.update_traces(textinfo='label+percent', textposition='outside')
-        fig_pizza.update_layout(showlegend=False, uniformtext_minsize=12, uniformtext_mode='show', margin=dict(t=30, b=30, l=10, r=10), height=227)
-        st.plotly_chart(fig_pizza, width='stretch')
+        fig_pizza.update_traces(
+            textinfo='label+percent',
+            textposition='outside',
+            textfont_size=11,
+            domain=dict(x=[0.12, 0.88], y=[0.12, 0.88])  # Reduz o disco para dar folga aos rótulos
+        )
+        fig_pizza.update_layout(
+            showlegend=False,
+            uniformtext_minsize=10,
+            uniformtext_mode='show',
+            margin=dict(t=25, b=25, l=35, r=35),
+            height=227
+        )
+        st.plotly_chart(fig_pizza, width='stretch', config={'displayModeBar': False})
 
 
 # =====================================================================
@@ -183,7 +182,7 @@ with col_graf2:
 col_tab, col_forma = st.columns([2.5, 1])
 
 with col_tab:
-    with st.container(border=True):
+    with st.container(border=True, height=500):
         col_item_type_selector, column_vision_selector, col_help = st.columns([4, 1, 0.18])
 
         # Mantido fora do fragmento para atualizar os gráficos superiores
@@ -214,13 +213,14 @@ with col_tab:
                 )
 
             if selected_vision == "Órgão":
-                col_ratio = [7, 1, 1, 1]
+                col_ratio = [5.5, 1, 1, 1]
 
                 # 1. Cabeçalho da visão agrupada
                 col_h1, col_h2, col_h3, col_h4 = st.columns(col_ratio)
 
                 # Ajuste 'font-size' para o tamanho da letra e 'padding-top' para descer mais o texto
                 estilo_cabecalho = "font-size: 0.85em; font-weight: 600; padding-top: 10px; margin-bottom: 0px; line-height: 1.1;"
+                estilo_valor = "font-size: 0.85em; font-weight: 600; padding-top: 9px; white-space: nowrap;"
 
                 col_h1.markdown(f"<div style='{estilo_cabecalho} margin-left: 50px;'>Órgão</div>", unsafe_allow_html=True)
                 col_h2.markdown(f"<div style='{estilo_cabecalho} margin-left: -15px;'>Total Acessos</div>", unsafe_allow_html=True)
@@ -233,7 +233,7 @@ with col_tab:
                 )
 
                 # 2. Container com rolagem para os expanders
-                with st.container(height=340):
+                with st.container(height=324):
                     if not df_dados.empty:
                         df_orgaos = (
                             df_dados.groupby("orgao_nome")[["total_acessos", "WEB", "APP"]]
@@ -255,36 +255,43 @@ with col_tab:
                                     df_servicos = df_dados[df_dados["orgao_nome"] == orgao].sort_values(
                                         "total_acessos", ascending=False
                                     )
+                                    # Header inside expander
+                                    html_servicos = (
+                                        "<div style='display: flex; flex-direction: column; width: 100%;'>"
+                                        "<div style='display: flex; font-size: 0.85em; font-weight: 600; color: #555; padding-bottom: 4px; margin-bottom: 4px; border-bottom: 1px solid #ccc;'>"
+                                        "<div style='flex: 4; padding-right: 10px;'>Serviço</div>"
+                                        "<div style='flex: 1; padding-right: 5px;'>Total</div>"
+                                        "<div style='flex: 1; padding-right: 5px;'>WEB</div>"
+                                        "<div style='flex: 1;'>APP</div>"
+                                        "</div>"
+                                    )
 
-                                    html_servicos = "<div style='display: flex; flex-direction: column; width: 100%;'>"
-                                    
                                     for servico in df_servicos.itertuples():
                                         s_nome = servico.nome
                                         s_tot = f"{int(servico.total_acessos):,}".replace(",", ".")
                                         s_web = f"{int(servico.WEB):,}".replace(",", ".")
                                         s_app = f"{int(servico.APP):,}".replace(",", ".")
 
-                                        # CORREÇÃO: Construção da string sem espaços iniciais (indentação)
-                                        # para evitar que o Markdown crie blocos de código
+                                        # Records inside expander
                                         html_servicos += (
                                             "<div style='display: flex; font-size: 0.90em; padding: 4px 0; border-bottom: 1px dashed #eee;'>"
-                                            f"<div style='flex: 6; padding-right: 10px;'>{s_nome}</div>"
-                                            f"<div style='flex: 1;'>{s_tot}</div>"
-                                            f"<div style='flex: 1;'>{s_web}</div>"
+                                            f"<div style='flex: 4; padding-right: 10px;'>{s_nome}</div>"
+                                            f"<div style='flex: 1; padding-right: 5px;'>{s_tot}</div>"
+                                            f"<div style='flex: 1; padding-right: 5px;'>{s_web}</div>"
                                             f"<div style='flex: 1;'>{s_app}</div>"
                                             "</div>"
                                         )
-                                        
+
                                     html_servicos += "</div>"
-                                    
+
                                     st.markdown(html_servicos, unsafe_allow_html=True)
 
                             with c_tot:
-                                st.write(f"**{tot_acessos}**")
+                                st.markdown(f"<div style='{estilo_valor}'>{tot_acessos}</div>", unsafe_allow_html=True)
                             with c_web:
-                                st.write(f"**{tot_web}**")
+                                st.markdown(f"<div style='{estilo_valor}'>{tot_web}</div>", unsafe_allow_html=True)
                             with c_app:
-                                st.write(f"**{tot_app}**")
+                                st.markdown(f"<div style='{estilo_valor}'>{tot_app}</div>", unsafe_allow_html=True)
 
                             st.markdown(
                                 "<hr style='border: none; border-top: 1px solid #ccc; margin-top: 0px; margin-bottom: 15.5px;' />",
@@ -296,11 +303,12 @@ with col_tab:
                 # Visão "Objeto" (tabela padrão)
                 st.dataframe(
                     df_tabela, 
+                    height=365,
                     column_config={
-                        "nome": st.column_config.TextColumn("Item", width=500),
-                        "orgao_sigla": st.column_config.TextColumn("Órgão", width=55),
+                        "nome": st.column_config.TextColumn("Item", width=390),
+                        "orgao_sigla": st.column_config.TextColumn("Órgão", width=70),
                         "orgao_nome": None,
-                        "total_acessos": st.column_config.NumberColumn("Total Acessos", width=70, format="localized"),
+                        "total_acessos": st.column_config.NumberColumn("Total", width=70, format="localized"),
                         "WEB": st.column_config.NumberColumn("WEB", width=70, format="localized"),
                         "APP": st.column_config.NumberColumn("APP", width=70, format="localized")
                     },
@@ -340,70 +348,82 @@ with col_tab:
             # st.markdown(f"**TOTAL**  →  Total Acessos: **{tot_acessos}** | WEB: **{tot_web}** | APP: **{tot_app}**")
             
 with col_forma:
-    with st.container(border=True):
+    with st.container(border=True, height=500):
         st.markdown("<h6 style='text-align: center; color: #555;'>Forma de acesso</h6>", unsafe_allow_html=True)
-        
-        # Ordena para manter a sequência original (Serviço, Destaque, Categoria, Trilha, Blank)
-        df_forma_sorted = df_forma.iloc[::-1].copy()
-        
-        fig_forma = go.Figure()
-        
-        # Barra Laranja (App)
-        fig_forma.add_trace(go.Bar(
-            name='App',
-            y=df_forma_sorted['Forma'],
-            x=df_forma_sorted['Acessos_App'],
-            orientation='h',
-            marker_color='#E36B15',
-            width=0.35
-        ))
-        
-        # Barra Azul (Web)
-        fig_forma.add_trace(go.Bar(
-            name='Web',
-            y=df_forma_sorted['Forma'],
-            x=df_forma_sorted['Acessos_Web'],
-            orientation='h',
-            marker_color='#0A4B95',
-            width=0.35
-        ))
-        
-        # Adiciona o nome da categoria ACIMA da barra e o total acumulado À DIREITA
-        for _, row in df_forma_sorted.iterrows():
-            total_acessos = row['Acessos_App'] + row['Acessos_Web']
-            total_formatado = f"{total_acessos:,}".replace(',', '.')
-            
-            # Texto da categoria (em cima da barra)
-            fig_forma.add_annotation(
-                x=0,
-                y=row['Forma'],
-                text=f"<b>{row['Forma']}</b>",
-                showarrow=False,
-                xanchor='left',
-                yanchor='bottom',
-                yshift=10,
-                font=dict(size=12, color='black')
-            )
-            
-            # Valor total (à direita da barra empilhada)
-            fig_forma.add_annotation(
-                x=total_acessos,
-                y=row['Forma'],
-                text=f" {total_formatado}",
-                showarrow=False,
-                xanchor='left',
-                yanchor='middle',
-                font=dict(size=11, color='black')
+
+        if not df_forma.empty:
+            # Inverte a ordem para exibir a forma com mais acessos no topo
+            df_forma_sorted = df_forma.iloc[::-1].copy()
+
+            fig_forma = go.Figure()
+
+            # Barra Laranja (App)
+            fig_forma.add_trace(go.Bar(
+                name='App',
+                y=df_forma_sorted['Forma'],
+                x=df_forma_sorted['Acessos_App'],
+                orientation='h',
+                marker_color='#E36B15',
+                width=0.35
+            ))
+
+            # Barra Azul (Web)
+            fig_forma.add_trace(go.Bar(
+                name='Web',
+                y=df_forma_sorted['Forma'],
+                x=df_forma_sorted['Acessos_Web'],
+                orientation='h',
+                marker_color='#0A4B95',
+                width=0.35
+            ))
+
+            # Adiciona o nome da categoria ACIMA da barra e o total acumulado À DIREITA
+            totais = df_forma_sorted['Acessos_App'] + df_forma_sorted['Acessos_Web']
+            max_total = int(totais.max()) if not totais.empty else 0
+
+            for _, row in df_forma_sorted.iterrows():
+                total_acessos = int(row['Acessos_App'] + row['Acessos_Web'])
+                total_formatado = f"{total_acessos:,}".replace(',', '.')
+
+                # Texto da categoria (em cima da barra)
+                fig_forma.add_annotation(
+                    x=0,
+                    y=row['Forma'],
+                    text=f"<b>{row['Forma']}</b>",
+                    showarrow=False,
+                    xanchor='left',
+                    yanchor='bottom',
+                    yshift=10,
+                    font=dict(size=12, color='black')
+                )
+
+                # Valor total (à direita da barra empilhada)
+                fig_forma.add_annotation(
+                    x=total_acessos,
+                    y=row['Forma'],
+                    text=f" {total_formatado}",
+                    showarrow=False,
+                    xanchor='left',
+                    yanchor='middle',
+                    font=dict(size=11, color='black')
+                )
+
+            # Altura proporcional à quantidade de categorias exibidas
+            altura_grafico = max(300, len(df_forma_sorted) * 55)
+
+            fig_forma.update_layout(
+                barmode='stack',
+                xaxis=dict(
+                    visible=False,
+                    range=[0, max_total * 1.28] if max_total > 0 else None
+                ),
+                yaxis_visible=False,
+                margin=dict(t=20, b=10, l=10, r=20),
+                height=altura_grafico,
+                showlegend=False,
+                plot_bgcolor='rgba(0,0,0,0)'
             )
 
-        fig_forma.update_layout(
-            barmode='stack',
-            xaxis_visible=False,
-            yaxis_visible=False,
-            margin=dict(t=20, b=10, l=10, r=60), # r=60 para dar espaço ao texto do total à direita
-            height=300,
-            showlegend=False,
-            plot_bgcolor='rgba(0,0,0,0)'
-        )
-        
-        st.plotly_chart(fig_forma, width='stretch')
+            st.plotly_chart(fig_forma, width='stretch', config={'displayModeBar': False})
+        else:
+            st.info("Nenhum dado encontrado.")
